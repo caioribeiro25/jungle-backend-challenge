@@ -271,7 +271,7 @@ Invariante `wallet.balance == saldo reconstruído pelo ledger` conferida por SQL
 - **Reconciliação** soma o ledger inteiro (O(n)). Para wallets enormes: checkpoints de saldo.
 - **Consumidores de eventos** precisam deduplicar por `eventId` (at-least-once).
 - **`FAILED` só pela fila**: na API HTTP, falha transitória responde 503 e o cliente reenvia com a mesma key; não gravamos `FAILED` por HTTP para não transformar uma indisponibilidade momentânea em resultado definitivo. Um item do worker de pendências que falhe sempre (bug) fica pendente e é logado como erro a cada rodada; não vira `FAILED` automaticamente.
-- **Windows**: SIGTERM não é entregue como sinal POSIX; o shutdown gracioso é testado via `stop()` e o teste multiprocesso usa SIGKILL (pior caso). Em Linux/containers o `SIGTERM` aciona o shutdown normalmente.
+- **Windows**: SIGTERM não é entregue como sinal POSIX; o shutdown gracioso é testado via `stop()` e o teste multiprocesso usa SIGKILL (pior caso). Em Linux/containers o `SIGTERM` aciona o shutdown normalmente — verificado com `docker compose stop app` nas 3 réplicas: workers e consumidor param, `shutdown complete` no log e saída com código 0. Essa verificação é manual (não está na suíte automatizada).
 - **LocalStack fixado em 4.4** (versões novas exigem token de conta).
 - **Autenticação** não implementada (§14). Sem rate limiting.
 - Reversão parcial fora de escopo; ledger de partidas dobradas não implementado (opcional).
