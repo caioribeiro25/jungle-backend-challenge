@@ -7,7 +7,7 @@ import { Migration } from '@mikro-orm/migrations';
  * - idempotência: UNIQUE (provider_id, idempotency_key) e UNIQUE (provider_id, external_transaction_id);
  * - transação pertence a uma wallet existente, com o mesmo player e a mesma moeda (FK composta);
  * - referência é do mesmo provider, wallet e rodada, e o id externo bate (FK composta);
- * - REFUND só referencia BET; ROLLBACK referencia BET, WIN ou REFUND (trigger);
+ * - REFUND, WIN e LOSS só referenciam BET; ROLLBACK referencia BET, WIN ou REFUND (trigger);
  * - uma transação é revertida no máximo uma vez (índice único parcial);
  * - status terminal (PROCESSED, REJECTED, FAILED) nunca muda; campos de negócio são imutáveis (trigger);
  * - nada é apagado (trigger).
@@ -140,8 +140,8 @@ export class Migration002CreateWagerTransactions extends Migration {
         SELECT kind, status INTO ref_kind, ref_status
         FROM wager_transactions WHERE id = NEW.reference_transaction_id;
 
-        IF NEW.kind = 'REFUND' AND ref_kind <> 'BET' THEN
-          RAISE EXCEPTION 'REFUND can only reference a BET (got %)', ref_kind
+        IF NEW.kind IN ('REFUND','WIN','LOSS') AND ref_kind <> 'BET' THEN
+          RAISE EXCEPTION '% can only reference a BET (got %)', NEW.kind, ref_kind
             USING ERRCODE = 'check_violation';
         END IF;
 
