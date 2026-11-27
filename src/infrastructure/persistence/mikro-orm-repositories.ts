@@ -185,6 +185,10 @@ class MikroOrmOutboxRepository implements OutboxRepository {
          ) c
          WHERE pg_try_advisory_xact_lock(hashtext('outbox:' || c.aggregate_id))
        )
+       -- Repetido de propósito: a subconsulta usa o snapshot do INÍCIO da instrução.
+       -- Se outro publicador confirmou entre o snapshot e o lock, o FOR UPDATE relê
+       -- a linha nova e o Postgres só reavalia ESTA condição (não a subconsulta).
+       AND o.published_at IS NULL
        ORDER BY o.occurred_at, o.id
        FOR UPDATE`,
       [now, now, limit],

@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { IdempotencyConflictError } from '../../application/errors';
 import type { RequestContext } from '../../application/events/wagering-event-recorder';
-import { METRICS, type WageringMetrics } from '../../application/ports/observability';
+import { LOGGER, type Logger, METRICS, type WageringMetrics } from '../../application/ports/observability';
 import { WageringQueries } from '../../application/queries/wagering-queries';
 import { InvalidRequestError } from '../../application/shared/input-guards';
 import { parseCreateWallet, parseSubmitTransaction } from '../../application/wagering/parse-command';
@@ -56,6 +56,7 @@ export class WageringController {
     @Inject(SubmitWagerTransactionUseCase) private readonly submit: SubmitWagerTransactionUseCase,
     @Inject(WageringQueries) private readonly queries: WageringQueries,
     @Inject(METRICS) private readonly metrics: WageringMetrics,
+    @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
   @Post('wagering/transactions')
@@ -70,15 +71,29 @@ export class WageringController {
       throw new ForbiddenException('providerId does not match the authenticated provider');
     }
 
+    const log = this.logger.child({
+      correlationId: request.correlationId,
+      walletId: command.walletId,
+      providerId: command.providerId,
+      externalTransactionId: command.externalTransactionId,
+      kind: command.kind,
+    });
     const startedAt = performance.now();
     try {
       const result = await this.submit.execute(command, requestContext(request));
       if (result.idempotentReplay) this.metrics.recordIdempotentReplay('http');
       else this.metrics.recordTransaction('http', command.kind, result.status, (performance.now() - startedAt) / 1000);
+      log.info('wager transaction submitted', {
+        transactionId: result.transactionId,
+        status: result.status,
+        failureCode: result.failureCode,
+        idempotentReplay: result.idempotentReplay,
+      });
       response.status(statusForResult(result));
       return result;
     } catch (error) {
       if (error instanceof IdempotencyConflictError) this.metrics.recordIdempotencyConflict('http');
+      log.warn('wager transaction not accepted', { errorCode: (error as { code?: string }).code ?? 'UNKNOWN' });
       throw error;
     }
   }

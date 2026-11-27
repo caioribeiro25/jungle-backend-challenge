@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run test",
     "start": "bun run src/main.ts",
-    "test:concurrency": "bun test test/integration/multi-process test/integration/application test/integration/workers --timeout 200000"
+    "test:concurrency": "bun test test/integration/multi-process test/integration/application test/integration/workers --timeout 200000",
+    "test:load": "bun run scripts/load-test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "3.1178.0",

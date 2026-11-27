@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { METRICS } from '../../application/ports/observability';
+import { LOGGER, METRICS } from '../../application/ports/observability';
 import { WageringQueries } from '../../application/queries/wagering-queries';
 import { SubmitWagerTransactionUseCase } from '../../application/wagering/submit-wager-transaction.use-case';
 import { CreateWalletUseCase } from '../../application/wallets/create-wallet.use-case';
@@ -26,6 +26,7 @@ export async function createHttpApp(container: Container): Promise<INestApplicat
       { provide: CreateWalletUseCase, useValue: container.createWallet },
       { provide: WageringQueries, useValue: container.queries },
       { provide: METRICS, useValue: container.metrics },
+      { provide: LOGGER, useValue: container.logger },
       { provide: METRICS_REGISTRY, useValue: container.metrics.registry },
       { provide: HEALTH_INDICATORS, useValue: container.healthIndicators },
       { provide: PROVIDER_IDENTITY, useValue: new NoopProviderIdentity() },

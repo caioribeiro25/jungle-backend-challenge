@@ -8,7 +8,11 @@ import type { LogFields, Logger } from '../../application/ports/observability';
  * `redact` é uma segunda barreira: mesmo que alguém logue um objeto com
  * dinheiro por engano, esses caminhos saem como "[REDACTED]".
  */
-export function createPinoLogger(level: string, base: LogFields = {}): Logger {
+export function createPinoLogger(
+  level: string,
+  base: LogFields = {},
+  destination: pino.DestinationStream = pino.destination(1),
+): Logger {
   const instance = pino({
     level,
     base: { service: 'wagering-processor', pid: process.pid, ...base },
@@ -22,7 +26,7 @@ export function createPinoLogger(level: string, base: LogFields = {}): Logger {
       ],
       censor: '[REDACTED]',
     },
-  });
+  }, destination);
   return wrap(instance);
 }
 
