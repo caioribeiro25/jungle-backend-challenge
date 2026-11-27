@@ -29,6 +29,13 @@ export interface WagerTransactionRepository {
   findByExternalId(providerId: string, externalTransactionId: string): Promise<WagerTransaction | undefined>;
   /** Já existe REFUND/ROLLBACK PROCESSED apontando para esta transação? */
   hasProcessedReversalOf(referenceTransactionId: string): Promise<boolean>;
+  /** PENDING_REFERENCE com tentativa vencida, das mais atrasadas para as mais recentes. */
+  findDueForReferenceRetry(now: Date, limit: number): Promise<Array<{ id: string; walletId: string }>>;
+  /**
+   * A transação (providerId, externalTransactionId) acabou de ser decidida:
+   * antecipa para `now` a próxima tentativa de quem estava esperando por ela.
+   */
+  wakeTransactionsWaitingFor(providerId: string, externalTransactionId: string, now: Date): Promise<void>;
   add(transaction: WagerTransaction): void;
   save(transaction: WagerTransaction): Promise<void>;
 }
@@ -40,6 +47,14 @@ export interface LedgerRepository {
 export interface OutboxRepository {
   /** Registra o evento na MESMA transação da mudança que o originou. */
   add(message: OutboxMessage): void;
+  /**
+   * Reserva até `limit` eventos devidos até o fim da transação. Publicadores
+   * concorrentes pegam AGREGADOS diferentes (lock por agregado), então nenhum
+   * evento é publicado por dois ao mesmo tempo nem fora da ordem do agregado.
+   */
+  claimDue(now: Date, limit: number): Promise<OutboxMessage[]>;
+  save(message: OutboxMessage): Promise<void>;
+  backlog(now: Date): Promise<{ pending: number; oldestAgeSeconds: number }>;
 }
 
 export interface InboxRepository {

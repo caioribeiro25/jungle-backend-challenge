@@ -92,6 +92,27 @@ class MikroOrmWagerTransactionRepository implements WagerTransactionRepository {
     return count > 0;
   }
 
+  async findDueForReferenceRetry(now: Date, limit: number): Promise<Array<{ id: string; walletId: string }>> {
+    const records = await this.em.find(
+      WagerTransactionRecord,
+      { status: WagerTransactionStatus.PendingReference, nextAttemptAt: { $lte: now } },
+      { orderBy: { nextAttemptAt: 'asc' }, limit, fields: ['id', 'walletId'] },
+    );
+    return records.map((r) => ({ id: r.id, walletId: r.walletId }));
+  }
+
+  async wakeTransactionsWaitingFor(providerId: string, externalTransactionId: string, now: Date): Promise<void> {
+    await this.em.nativeUpdate(
+      WagerTransactionRecord,
+      {
+        status: WagerTransactionStatus.PendingReference,
+        providerId,
+        referenceExternalTransactionId: externalTransactionId,
+      },
+      { nextAttemptAt: now },
+    );
+  }
+
   add(transaction: WagerTransaction): void {
     this.em.persist(this.em.create(WagerTransactionRecord, WagerTransactionMapper.toRecord(transaction)));
   }
@@ -110,11 +131,92 @@ class MikroOrmLedgerRepository implements LedgerRepository {
   }
 }
 
+interface OutboxRow {
+  id: string;
+  aggregate_id: string;
+  event_type: string;
+  payload: Record<string, unknown>;
+  occurred_at: Date;
+  attempts: number;
+  next_attempt_at: Date;
+  published_at: Date | null;
+  last_error: string | null;
+}
+
 class MikroOrmOutboxRepository implements OutboxRepository {
   constructor(private readonly em: EntityManager) {}
 
   add(message: OutboxMessage): void {
     this.em.persist(this.em.create(OutboxRecord, OutboxMapper.toRecord(message)));
+  }
+
+  /**
+   * Reserva por AGREGADO com `pg_try_advisory_xact_lock`:
+   * - o publicador que consegue o lock do agregado publica todos os eventos
+   *   devidos dele, em ordem, no mesmo lote;
+   * - quem não consegue (outro publicador está com ele) pula o agregado inteiro
+   *   — o mesmo "pule o que está ocupado" do SKIP LOCKED, só que por agregado,
+   *   o que impede dois publicadores de enviarem eventos da mesma wallet fora de ordem;
+   * - o lock é liberado sozinho no COMMIT/ROLLBACK (ou se o processo morrer).
+   *
+   * Um evento mais antigo em backoff (ainda não devido) segura os mais novos
+   * do mesmo agregado. A subconsulta com LIMIT é avaliada antes da tentativa
+   * de lock, então só os candidatos do lote tentam o lock.
+   */
+  async claimDue(now: Date, limit: number): Promise<OutboxMessage[]> {
+    const rows = await this.em.execute<OutboxRow[]>(
+      `SELECT o.*
+       FROM outbox_messages o
+       WHERE o.id IN (
+         SELECT c.id FROM (
+           SELECT candidate.id, candidate.aggregate_id
+           FROM outbox_messages candidate
+           WHERE candidate.published_at IS NULL
+             AND candidate.next_attempt_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM outbox_messages older
+               WHERE older.aggregate_id = candidate.aggregate_id
+                 AND older.published_at IS NULL
+                 AND older.next_attempt_at > ?
+                 AND (older.occurred_at, older.id) < (candidate.occurred_at, candidate.id)
+             )
+           ORDER BY candidate.occurred_at, candidate.id
+           LIMIT ?
+         ) c
+         WHERE pg_try_advisory_xact_lock(hashtext('outbox:' || c.aggregate_id))
+       )
+       ORDER BY o.occurred_at, o.id
+       FOR UPDATE`,
+      [now, now, limit],
+    );
+    return rows.map((row) =>
+      OutboxMapper.toDomain({
+        id: row.id,
+        aggregateId: row.aggregate_id,
+        eventType: row.event_type,
+        payload: row.payload,
+        occurredAt: new Date(row.occurred_at),
+        attempts: row.attempts,
+        nextAttemptAt: new Date(row.next_attempt_at),
+        publishedAt: row.published_at === null ? null : new Date(row.published_at),
+        lastError: row.last_error,
+      }),
+    );
+  }
+
+  async save(message: OutboxMessage): Promise<void> {
+    const { attempts, nextAttemptAt, publishedAt, lastError } = OutboxMapper.toRecord(message);
+    await this.em.nativeUpdate(OutboxRecord, { id: message.id }, { attempts, nextAttemptAt, publishedAt, lastError });
+  }
+
+  async backlog(now: Date): Promise<{ pending: number; oldestAgeSeconds: number }> {
+    const rows = await this.em.execute<Array<{ pending: number; oldest: Date | null }>>(
+      `SELECT count(*)::int AS pending, min(occurred_at) AS oldest
+       FROM outbox_messages WHERE published_at IS NULL`,
+    );
+    const row = rows[0];
+    const oldest = row?.oldest ? new Date(row.oldest).getTime() : now.getTime();
+    return { pending: Number(row?.pending ?? 0), oldestAgeSeconds: Math.max(0, (now.getTime() - oldest) / 1000) };
   }
 }
 

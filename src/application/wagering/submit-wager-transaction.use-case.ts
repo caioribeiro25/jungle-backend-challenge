@@ -139,6 +139,16 @@ export class SubmitWagerTransactionUseCase {
     }
     this.events.recordSettlement(uow.outbox, outcome, transaction, wallet, request);
 
+    // Quem chegou antes e estava esperando por esta transação pode ser
+    // resolvido agora, sem aguardar o próximo intervalo de backoff.
+    if (transaction.isTerminal()) {
+      await uow.transactions.wakeTransactionsWaitingFor(
+        transaction.providerId,
+        transaction.externalTransactionId,
+        this.clock.now(),
+      );
+    }
+
     return toResult(transaction, wallet, false);
   }
 
