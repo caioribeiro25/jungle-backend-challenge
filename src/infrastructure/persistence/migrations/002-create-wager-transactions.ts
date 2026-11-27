@@ -46,7 +46,10 @@ export class Migration002CreateWagerTransactions extends Migration {
 
         CONSTRAINT fk_wager_wallet
           FOREIGN KEY (wallet_id, player_id, currency)
-          REFERENCES wallets (id, player_id, currency),
+          REFERENCES wallets (id, player_id, currency)
+          -- Verificada no COMMIT: a ordem dos INSERTs dentro da transação
+          -- (decidida pelo flush do ORM) não importa, só o estado final.
+          DEFERRABLE INITIALLY DEFERRED,
 
         CONSTRAINT uq_wager_idempotency_key UNIQUE (provider_id, idempotency_key),
         CONSTRAINT uq_wager_external_id     UNIQUE (provider_id, external_transaction_id),
@@ -61,7 +64,8 @@ export class Migration002CreateWagerTransactions extends Migration {
           FOREIGN KEY (reference_transaction_id, reference_external_transaction_id,
                        provider_id, wallet_id, round_id)
           REFERENCES wager_transactions (id, external_transaction_id,
-                                         provider_id, wallet_id, round_id),
+                                         provider_id, wallet_id, round_id)
+          DEFERRABLE INITIALLY DEFERRED,
 
         CONSTRAINT ck_wager_kind CHECK (kind IN ('OPENING','BET','WIN','LOSS','REFUND','ROLLBACK')),
         CONSTRAINT ck_wager_status

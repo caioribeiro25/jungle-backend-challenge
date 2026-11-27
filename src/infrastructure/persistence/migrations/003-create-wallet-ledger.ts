@@ -31,11 +31,14 @@ export class Migration003CreateWalletLedger extends Migration {
         balance_after   numeric(19,2) NOT NULL,
         created_at      timestamptz   NOT NULL,
 
-        CONSTRAINT fk_ledger_wallet FOREIGN KEY (wallet_id) REFERENCES wallets (id),
+        -- FKs verificadas no COMMIT (DEFERRABLE): a ordem dos INSERTs no flush não importa.
+        CONSTRAINT fk_ledger_wallet FOREIGN KEY (wallet_id) REFERENCES wallets (id)
+          DEFERRABLE INITIALLY DEFERRED,
         -- Lançamento e transação precisam ser da mesma wallet e moeda.
         CONSTRAINT fk_ledger_transaction
           FOREIGN KEY (transaction_id, wallet_id, currency)
-          REFERENCES wager_transactions (id, wallet_id, currency),
+          REFERENCES wager_transactions (id, wallet_id, currency)
+          DEFERRABLE INITIALLY DEFERRED,
 
         CONSTRAINT uq_ledger_wallet_version     UNIQUE (wallet_id, wallet_version),
         CONSTRAINT uq_ledger_transaction_wallet UNIQUE (transaction_id, wallet_id),
