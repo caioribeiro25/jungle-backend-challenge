@@ -6,6 +6,12 @@ export interface LedgerEntryState {
   id: string;
   walletId: string;
   transactionId: string;
+  /**
+   * Version que a wallet passou a ter com este lançamento (1 = abertura).
+   * Sequência por wallet, sem buracos e sem repetição: o banco garante
+   * UNIQUE (wallet_id, wallet_version), o que torna um lost update impossível de gravar.
+   */
+  walletVersion: number;
   direction: LedgerDirection;
   money: Money;
   balanceBefore: Money;
@@ -28,6 +34,7 @@ export class WalletLedgerEntry {
     public readonly id: string,
     public readonly walletId: string,
     public readonly transactionId: string,
+    public readonly walletVersion: number,
     public readonly direction: LedgerDirection,
     public readonly money: Money,
     public readonly balanceBefore: Money,
@@ -49,6 +56,9 @@ export class WalletLedgerEntry {
     if (!props.money.isPositive()) {
       throw new InvalidLedgerEntryError('money must be positive');
     }
+    if (!Number.isInteger(props.walletVersion) || props.walletVersion < 1) {
+      throw new InvalidLedgerEntryError('walletVersion must be an integer >= 1');
+    }
     if (props.balanceAfter.isNegative()) {
       throw new InvalidLedgerEntryError('balanceAfter cannot be negative');
     }
@@ -66,6 +76,7 @@ export class WalletLedgerEntry {
       state.id,
       state.walletId,
       state.transactionId,
+      state.walletVersion,
       state.direction,
       state.money,
       state.balanceBefore,

@@ -178,6 +178,15 @@ describe('Wallet — invariantes', () => {
     expect(b.balanceBefore.equals(a.balanceAfter)).toBe(true);
   });
 
+  test('walletVersion do lançamento é a version que a wallet passou a ter (1, 2, 3…)', () => {
+    const { wallet, openingEntry } = openWallet('50.00');
+    const a = wallet.debit(movement('10.00'));
+    const b = wallet.credit(movement('3.00'));
+
+    expect([openingEntry!.walletVersion, a.walletVersion, b.walletVersion]).toEqual([1, 2, 3]);
+    expect(b.walletVersion).toBe(wallet.version);
+  });
+
   test('mutar o Date recebido não altera a wallet', () => {
     const at = new Date('2026-11-27T12:00:00.000Z');
     const { wallet } = openWallet('10.00');

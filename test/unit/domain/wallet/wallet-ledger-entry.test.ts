@@ -13,6 +13,7 @@ const props = (overrides: Partial<CreateLedgerEntryProps> = {}): CreateLedgerEnt
   id: 'entry-1',
   walletId: 'wallet-1',
   transactionId: 'tx-1',
+  walletVersion: 2,
   direction: LedgerDirection.Debit,
   money: brl('25.00'),
   balanceBefore: brl('100.00'),
@@ -58,6 +59,10 @@ describe('WalletLedgerEntry.create', () => {
         props({ balanceBefore: brl('10.00'), balanceAfter: brl('15.00').negate() }),
       ),
     ).toThrow(InvalidLedgerEntryError);
+  });
+
+  test.each([0, -1, 1.5])('walletVersion inválida (%p) é rejeitada', (walletVersion) => {
+    expect(() => WalletLedgerEntry.create(props({ walletVersion }))).toThrow(InvalidLedgerEntryError);
   });
 
   test('moedas misturadas são rejeitadas', () => {

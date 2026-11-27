@@ -92,6 +92,7 @@ export class Wallet {
           id: props.openingEntryId,
           walletId: props.id,
           transactionId: props.openingTransactionId,
+          walletVersion: Wallet.INITIAL_VERSION,
           direction: LedgerDirection.Credit,
           money: initialBalance,
           balanceBefore: Money.zero(initialBalance.currency),
@@ -164,10 +165,12 @@ export class Wallet {
     movement: BalanceMovement,
     balanceAfter: Money,
   ): WalletLedgerEntry {
+    const nextVersion = this._version + 1;
     const entry = WalletLedgerEntry.create({
       id: movement.entryId,
       walletId: this.id,
       transactionId: movement.transactionId,
+      walletVersion: nextVersion,
       direction,
       money: movement.money,
       balanceBefore: this._balance,
@@ -176,7 +179,7 @@ export class Wallet {
     });
 
     this._balance = balanceAfter;
-    this._version += 1;
+    this._version = nextVersion;
     this._updatedAt = new Date(movement.at.getTime());
     return entry;
   }
