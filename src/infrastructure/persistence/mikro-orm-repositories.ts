@@ -1,20 +1,22 @@
 import { LockMode } from '@mikro-orm/core';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
+  InboxRepository,
   LedgerRepository,
   OutboxRepository,
   WagerTransactionRepository,
   WalletRepository,
 } from '../../application/ports/repositories';
 import type { UnitOfWork } from '../../application/ports/unit-of-work';
+import type { InboxMessage } from '../../domain/messaging/inbox-message';
 import type { OutboxMessage } from '../../domain/messaging/outbox-message';
 import type { WagerTransaction } from '../../domain/wagering/wager-transaction';
 import { WagerTransactionKind } from '../../domain/wagering/wager-transaction-kind';
 import { WagerTransactionStatus } from '../../domain/wagering/wager-transaction-status';
 import type { Wallet } from '../../domain/wallet/wallet';
 import type { WalletLedgerEntry } from '../../domain/wallet/wallet-ledger-entry';
-import { LedgerEntryMapper, OutboxMapper, WagerTransactionMapper, WalletMapper } from './mappers';
-import { LedgerEntryRecord, OutboxRecord, WagerTransactionRecord, WalletRecord } from './records';
+import { InboxMapper, LedgerEntryMapper, OutboxMapper, WagerTransactionMapper, WalletMapper } from './mappers';
+import { InboxRecord, LedgerEntryRecord, OutboxRecord, WagerTransactionRecord, WalletRecord } from './records';
 
 /**
  * Repositórios sobre o EntityManager do MikroORM.
@@ -116,16 +118,31 @@ class MikroOrmOutboxRepository implements OutboxRepository {
   }
 }
 
+class MikroOrmInboxRepository implements InboxRepository {
+  constructor(private readonly em: EntityManager) {}
+
+  async find(consumerName: string, messageId: string): Promise<InboxMessage | undefined> {
+    const record = await this.em.findOne(InboxRecord, { consumerName, messageId });
+    return record ? InboxMapper.toDomain(record) : undefined;
+  }
+
+  add(message: InboxMessage): void {
+    this.em.persist(this.em.create(InboxRecord, InboxMapper.toRecord(message)));
+  }
+}
+
 export class MikroOrmUnitOfWork implements UnitOfWork {
   readonly wallets: WalletRepository;
   readonly transactions: WagerTransactionRepository;
   readonly ledger: LedgerRepository;
   readonly outbox: OutboxRepository;
+  readonly inbox: InboxRepository;
 
   constructor(em: EntityManager) {
     this.wallets = new MikroOrmWalletRepository(em);
     this.transactions = new MikroOrmWagerTransactionRepository(em);
     this.ledger = new MikroOrmLedgerRepository(em);
     this.outbox = new MikroOrmOutboxRepository(em);
+    this.inbox = new MikroOrmInboxRepository(em);
   }
 }

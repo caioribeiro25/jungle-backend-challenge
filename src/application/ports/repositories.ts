@@ -1,3 +1,4 @@
+import type { InboxMessage } from '../../domain/messaging/inbox-message';
 import type { OutboxMessage } from '../../domain/messaging/outbox-message';
 import type { WagerTransaction } from '../../domain/wagering/wager-transaction';
 import type { Wallet } from '../../domain/wallet/wallet';
@@ -39,4 +40,10 @@ export interface LedgerRepository {
 export interface OutboxRepository {
   /** Registra o evento na MESMA transação da mudança que o originou. */
   add(message: OutboxMessage): void;
+}
+
+export interface InboxRepository {
+  find(consumerName: string, messageId: string): Promise<InboxMessage | undefined>;
+  /** Registra a mensagem como tratada, na MESMA transação do efeito dela. */
+  add(message: InboxMessage): void;
 }

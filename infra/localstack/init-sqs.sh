@@ -20,4 +20,8 @@ awslocal sqs create-queue \
     \"RedrivePolicy\": \"{\\\"deadLetterTargetArn\\\":\\\"${DLQ_ARN}\\\",\\\"maxReceiveCount\\\":\\\"5\\\"}\"
   }"
 
+# Eventos de integração publicados pela outbox (Bloco 8).
+# MessageGroupId = aggregateId (ordem por agregado); dedup pelo eventId.
+awslocal sqs create-queue   --queue-name wagering-events.fifo   --attributes FifoQueue=true,MessageRetentionPeriod=1209600
+
 echo "SQS queues ready"

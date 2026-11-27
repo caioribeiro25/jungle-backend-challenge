@@ -8,11 +8,11 @@
     "infra:down": "docker compose down",
     "db:migrate": "bun run scripts/migrate.ts up",
     "db:rollback": "bun run scripts/migrate.ts down",
-    "test": "bun test",
+    "test": "bun test --timeout 60000",
     "test:unit": "bun test test/unit",
-    "test:integration": "bun test test/integration",
+    "test:integration": "bun test test/integration --timeout 60000",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun test",
+    "check": "bun run typecheck && bun run test",
     "start": "bun run src/main.ts"
   },
   "dependencies": {

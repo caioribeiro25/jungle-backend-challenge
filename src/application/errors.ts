@@ -74,3 +74,12 @@ export class TransientInfrastructureError extends ApplicationError {
     if (options?.cause !== undefined) this.cause = options.cause;
   }
 }
+
+/** Mesmo messageId já visto com conteúdo DIFERENTE: anomalia do produtor. Vai para a DLQ. */
+export class InboxPayloadMismatchError extends ApplicationError {
+  readonly code = 'INBOX_PAYLOAD_MISMATCH';
+
+  constructor() {
+    super('Message id already processed with a different payload');
+  }
+}

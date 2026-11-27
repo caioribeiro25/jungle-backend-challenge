@@ -32,6 +32,8 @@ export interface AppConfig {
     /** Tentativas antes de desistir de um erro transitório (deve ser < maxReceiveCount da fila). */
     maxReceiveCount: number;
     retryBackoff: BackoffConfig;
+    /** Sobrescreve o VisibilityTimeout da fila; ausente = o configurado na fila. */
+    visibilityTimeoutSeconds: number | undefined;
     shutdownTimeoutMs: number;
   };
   outbox: { batchSize: number; pollIntervalMs: number; retryBackoff: BackoffConfig };
@@ -88,6 +90,9 @@ export function loadConfig(env: Env = process.env): AppConfig {
         maxDelayMs: int(env, 'CONSUMER_RETRY_MAX_MS', 60_000),
         maxAttempts: int(env, 'CONSUMER_MAX_RECEIVE_COUNT', 5),
       },
+      visibilityTimeoutSeconds: env.CONSUMER_VISIBILITY_TIMEOUT_SECONDS
+        ? int(env, 'CONSUMER_VISIBILITY_TIMEOUT_SECONDS', 30)
+        : undefined,
       shutdownTimeoutMs: int(env, 'CONSUMER_SHUTDOWN_TIMEOUT_MS', 20_000),
     },
     outbox: {

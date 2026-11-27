@@ -4,7 +4,13 @@ import { WagerTransaction } from '../../domain/wagering/wager-transaction';
 import { WagerTransactionStatus } from '../../domain/wagering/wager-transaction-status';
 import type { Wallet } from '../../domain/wallet/wallet';
 import type { RequestContext, WageringEventRecorder } from '../events/wagering-event-recorder';
-import { IdempotencyConflictError, WalletMismatchError, WalletNotFoundError } from '../errors';
+import { InboxMessage } from '../../domain/messaging/inbox-message';
+import {
+  IdempotencyConflictError,
+  InboxPayloadMismatchError,
+  WalletMismatchError,
+  WalletNotFoundError,
+} from '../errors';
 import { noopMetrics, type WageringMetrics } from '../ports/observability';
 import type { Clock, IdGenerator } from '../ports/system';
 import type { TransactionManager, UnitOfWork } from '../ports/unit-of-work';
@@ -15,6 +21,16 @@ import {
   type SubmitWagerTransactionCommand,
   type WagerTransactionResult,
 } from './wager-transaction-command';
+
+/** Presente quando a entrada veio de uma fila: dedup por (consumerName, messageId). */
+export interface InboxContext {
+  consumerName: string;
+  messageId: string;
+}
+
+export interface SubmitOptions {
+  inbox?: InboxContext;
+}
 
 /**
  * Caso de uso único de entrada de transações — usado pela API HTTP e pelo
@@ -43,6 +59,7 @@ export class SubmitWagerTransactionUseCase {
   async execute(
     command: SubmitWagerTransactionCommand,
     request: RequestContext = { correlationId: this.ids.next() },
+    options: SubmitOptions = {},
   ): Promise<WagerTransactionResult> {
     // Validação barata ANTES de abrir transação e travar a wallet.
     assertUuid(command.walletId, 'walletId');
@@ -51,7 +68,7 @@ export class SubmitWagerTransactionUseCase {
     const payloadHash = wagerPayloadHash(command);
 
     return retryOnConcurrencyConflict(
-      () => this.transactions.run((uow) => this.process(uow, command, money, payloadHash, request)),
+      () => this.transactions.run((uow) => this.process(uow, command, money, payloadHash, request, options.inbox)),
       { onRetry: () => this.metrics.recordRetry('submit_transaction', 'concurrency_conflict') },
     );
   }
@@ -62,10 +79,14 @@ export class SubmitWagerTransactionUseCase {
     money: Money,
     payloadHash: string,
     request: RequestContext,
+    inbox: InboxContext | undefined,
   ): Promise<WagerTransactionResult> {
     // 1. Lock primeiro. Duas entregas da mesma operação ficam em fila aqui;
     //    a segunda só segue depois do COMMIT da primeira — e então a encontra.
     const wallet = await uow.wallets.findByIdForUpdate(command.walletId);
+
+    // 1b. Inbox (entrada pela fila): a mesma mensagem não produz efeito duas vezes.
+    if (inbox) await this.registerInbox(uow, inbox, payloadHash);
 
     // 2. Idempotência persistente.
     const replay = await this.findReplay(uow, command, payloadHash, wallet);
@@ -119,6 +140,23 @@ export class SubmitWagerTransactionUseCase {
     this.events.recordSettlement(uow.outbox, outcome, transaction, wallet, request);
 
     return toResult(transaction, wallet, false);
+  }
+
+  /**
+   * Primeira vez: registra a mensagem (na mesma transação do efeito).
+   * Já vista: é redelivery — o efeito já existe e o fluxo segue para o replay.
+   * Já vista com outro conteúdo: anomalia do produtor → erro permanente.
+   */
+  private async registerInbox(uow: UnitOfWork, inbox: InboxContext, payloadHash: string): Promise<void> {
+    const seen = await uow.inbox.find(inbox.consumerName, inbox.messageId);
+    if (seen) {
+      if (!seen.matchesPayload(payloadHash)) throw new InboxPayloadMismatchError();
+      this.metrics.recordDuplicateMessage();
+      return;
+    }
+    const message = InboxMessage.receive({ ...inbox, payloadHash, receivedAt: this.clock.now() });
+    message.markProcessed(this.clock.now());
+    uow.inbox.add(message);
   }
 
   /**

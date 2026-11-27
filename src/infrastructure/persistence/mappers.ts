@@ -1,3 +1,4 @@
+import { InboxMessage } from '../../domain/messaging/inbox-message';
 import type { IntegrationEventEnvelope } from '../../domain/messaging/integration-event';
 import { OutboxMessage } from '../../domain/messaging/outbox-message';
 import { Money } from '../../domain/shared/money';
@@ -8,7 +9,7 @@ import type { WagerTransactionStatus } from '../../domain/wagering/wager-transac
 import type { LedgerDirection } from '../../domain/wallet/ledger-direction';
 import { Wallet } from '../../domain/wallet/wallet';
 import { WalletLedgerEntry } from '../../domain/wallet/wallet-ledger-entry';
-import type { LedgerEntryRecord, OutboxRecord, WagerTransactionRecord, WalletRecord } from './records';
+import type { InboxRecord, LedgerEntryRecord, OutboxRecord, WagerTransactionRecord, WalletRecord } from './records';
 
 /**
  * Conversões record ↔ domínio. Única parte do código que conhece as duas
@@ -168,6 +169,28 @@ export const OutboxMapper = {
       nextAttemptAt: message.nextAttemptAt,
       publishedAt: orNull(message.publishedAt),
       lastError: orNull(message.lastError),
+    };
+  },
+};
+
+export const InboxMapper = {
+  toDomain(record: InboxRecord): InboxMessage {
+    return InboxMessage.rehydrate({
+      consumerName: record.consumerName,
+      messageId: record.messageId,
+      payloadHash: record.payloadHash,
+      receivedAt: record.receivedAt,
+      processedAt: orUndefined(record.processedAt),
+    });
+  },
+
+  toRecord(message: InboxMessage): InboxRecord {
+    return {
+      consumerName: message.consumerName,
+      messageId: message.messageId,
+      payloadHash: message.payloadHash,
+      receivedAt: message.receivedAt,
+      processedAt: orNull(message.processedAt),
     };
   },
 };
