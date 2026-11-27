@@ -59,7 +59,7 @@ export function createConsumer(container: Container): WagerTransactionConsumer {
     ...(config.consumer.visibilityTimeoutSeconds !== undefined
       ? { visibilityTimeoutSeconds: config.consumer.visibilityTimeoutSeconds }
       : {}),
-  });
+  }, container.recordPermanentFailure);
 }
 
 export function createOutboxRelay(container: Container, publisher = new SqsEventPublisher(container.sqs, container.config.sqs.eventsQueueUrl)): OutboxRelay {

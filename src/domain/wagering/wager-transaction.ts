@@ -307,11 +307,15 @@ export class WagerTransaction {
     this._nextAttemptAt = undefined;
   }
 
-  /** Erro permanente de infraestrutura. Fica registrado para auditoria. */
-  fail(code: FailureCode): void {
+  /**
+   * Erro permanente de infraestrutura. Fica registrado para auditoria.
+   * `observedBalance` (como no `reject`) faz o replay devolver sempre a mesma resposta.
+   */
+  fail(code: FailureCode, observedBalance?: Money): void {
     this.assertNotTerminal('fail');
     this._status = WagerTransactionStatus.Failed;
     this._failureCode = code;
+    this._balanceAfter = observedBalance;
     this._nextAttemptAt = undefined;
   }
 

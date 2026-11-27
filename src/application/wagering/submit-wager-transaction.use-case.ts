@@ -149,7 +149,7 @@ export class SubmitWagerTransactionUseCase {
       );
     }
 
-    return toResult(transaction, wallet, false);
+    return toTransactionResult(transaction, wallet, false);
   }
 
   /**
@@ -189,11 +189,12 @@ export class SubmitWagerTransactionUseCase {
     if (existing.idempotencyKey !== command.idempotencyKey || !existing.matchesPayload(payloadHash)) {
       throw new IdempotencyConflictError();
     }
-    return toResult(existing, wallet, true);
+    return toTransactionResult(existing, wallet, true);
   }
 }
 
-function toResult(
+/** Monta a resposta a partir da transação (usada também pelo registro de FAILED). */
+export function toTransactionResult(
   transaction: WagerTransaction,
   wallet: Wallet | undefined,
   idempotentReplay: boolean,

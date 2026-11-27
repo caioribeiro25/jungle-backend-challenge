@@ -4,6 +4,7 @@ import { WageringEventRecorder } from './application/events/wagering-event-recor
 import type { Logger } from './application/ports/observability';
 import type { TransactionManager } from './application/ports/unit-of-work';
 import { WageringQueries } from './application/queries/wagering-queries';
+import { RecordPermanentFailureUseCase } from './application/wagering/record-permanent-failure.use-case';
 import { SubmitWagerTransactionUseCase } from './application/wagering/submit-wager-transaction.use-case';
 import { CreateWalletUseCase } from './application/wallets/create-wallet.use-case';
 import type { AppConfig } from './config';
@@ -37,6 +38,7 @@ export interface Container {
   events: WageringEventRecorder;
   createWallet: CreateWalletUseCase;
   submitTransaction: SubmitWagerTransactionUseCase;
+  recordPermanentFailure: RecordPermanentFailureUseCase;
   queries: WageringQueries;
   healthIndicators: HealthIndicator[];
   close(): Promise<void>;
@@ -76,6 +78,7 @@ export async function createContainer(config: AppConfig, overrides: ContainerOve
     events,
     createWallet: new CreateWalletUseCase(transactions, events, ids, clock, metrics),
     submitTransaction: new SubmitWagerTransactionUseCase(transactions, settlement, events, ids, clock, metrics),
+    recordPermanentFailure: new RecordPermanentFailureUseCase(transactions, events, ids, clock, metrics),
     queries: new WageringQueries(new MikroOrmWageringReadModel(orm), logger, metrics),
     healthIndicators: [new DatabaseHealthIndicator(orm), new SqsHealthIndicator(sqs, config.sqs.wagerQueueUrl)],
     async close() {

@@ -119,10 +119,13 @@ describe('WagerTransaction — transições', () => {
     expect(tx.balanceAfter!.equals(brl('5.00'))).toBe(true);
   });
 
-  test('PENDING → FAILED', () => {
+  test('PENDING → FAILED guarda o código e o saldo observado (replay consistente)', () => {
     const tx = aTransaction();
-    tx.fail(FailureCode.PermanentInfrastructureFailure);
+    tx.fail(FailureCode.PermanentInfrastructureFailure, brl('42.00'));
     expect(tx.status).toBe(Status.Failed);
+    expect(tx.failureCode).toBe(FailureCode.PermanentInfrastructureFailure);
+    expect(tx.balanceAfter!.equals(brl('42.00'))).toBe(true);
+    expect(tx.isTerminal()).toBe(true);
   });
 
   test('PENDING → PENDING_REFERENCE → retentativas com backoff', () => {

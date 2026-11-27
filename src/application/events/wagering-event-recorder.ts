@@ -1,6 +1,7 @@
 import type { EventContext } from '../../domain/messaging/integration-event';
 import { OutboxMessage } from '../../domain/messaging/outbox-message';
 import {
+  WagerTransactionFailed,
   WagerTransactionPendingReference,
   WagerTransactionProcessed,
   WagerTransactionRejected,
@@ -34,6 +35,7 @@ export interface RequestContext {
  * | PENDING_REFERENCE (1ª vez)          | WagerTransactionPendingReference                     |
  * | PENDING_REFERENCE (nova tentativa)  | nenhum (nada mudou para quem consome)                |
  * | replay idempotente                  | nenhum (nada mudou)                                  |
+ * | FAILED (erro permanente de infra)   | WagerTransactionFailed                               |
  */
 export class WageringEventRecorder {
   constructor(
@@ -76,6 +78,10 @@ export class WageringEventRecorder {
     if (ledgerEntry) {
       outbox.add(OutboxMessage.enqueue(WalletBalanceChanged.from(wallet, ledgerEntry, this.context(request))));
     }
+  }
+
+  recordFailed(outbox: OutboxRepository, transaction: WagerTransaction, request: RequestContext): void {
+    outbox.add(OutboxMessage.enqueue(WagerTransactionFailed.from(transaction, this.context(request))));
   }
 
   private context(request: RequestContext): EventContext {

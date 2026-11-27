@@ -5,6 +5,7 @@ import type pg from 'pg';
 import { TransientInfrastructureError } from '../../../src/application/errors';
 import { noopLogger } from '../../../src/application/ports/observability';
 import type { TransactionManager, UnitOfWork } from '../../../src/application/ports/unit-of-work';
+import { RecordPermanentFailureUseCase } from '../../../src/application/wagering/record-permanent-failure.use-case';
 import { SubmitWagerTransactionUseCase } from '../../../src/application/wagering/submit-wager-transaction.use-case';
 import type { Container } from '../../../src/composition';
 import { WagerTransactionConsumer, type ConsumerOptions } from '../../../src/interface/sqs/wager-transaction-consumer';
@@ -53,7 +54,7 @@ function options(overrides: Partial<ConsumerOptions> = {}): ConsumerOptions {
 
 function startConsumer(
   overrides: Partial<ConsumerOptions> = {},
-  deps: { sqs?: SQSClient; submit?: SubmitWagerTransactionUseCase } = {},
+  deps: { sqs?: SQSClient; submit?: SubmitWagerTransactionUseCase; failures?: RecordPermanentFailureUseCase } = {},
 ) {
   const consumer = new WagerTransactionConsumer(
     deps.sqs ?? container.sqs,
@@ -61,6 +62,7 @@ function startConsumer(
     noopLogger,
     container.metrics,
     options(overrides),
+    deps.failures ?? container.recordPermanentFailure,
   );
   consumer.start();
   running.push(consumer);
@@ -174,18 +176,46 @@ describe('WagerTransactionConsumer', () => {
     expect(await walletSnapshot(pool, walletId)).toMatchObject({ debits: '1' });
   });
 
-  test('falha transitória persistente → DLQ após o limite de entregas', async () => {
+  test('falha de infraestrutura persistente → transação gravada como FAILED (auditável) e mensagem na DLQ', async () => {
     const { walletId, playerId } = await newWallet();
-    const alwaysDown: TransactionManager = {
-      run: () => Promise.reject(new TransientInfrastructureError('database unavailable')),
+    const data = betData(walletId, playerId);
+    // O caminho de processamento falha sempre (ex.: lock timeout repetido), mas o banco está no ar.
+    const alwaysFailing: TransactionManager = {
+      run: () => Promise.reject(new TransientInfrastructureError('lock timeout')),
     };
-    const submit = new SubmitWagerTransactionUseCase(alwaysDown, container.settlement, container.events, container.ids, container.clock);
-    await sendMessage(container.sqs, queues.queueUrl, wagerMessage(betData(walletId, playerId)), { groupId: walletId });
+    const submit = new SubmitWagerTransactionUseCase(alwaysFailing, container.settlement, container.events, container.ids, container.clock);
+    await sendMessage(container.sqs, queues.queueUrl, wagerMessage(data), { groupId: walletId });
 
     startConsumer({ maxReceiveCount: 3, retryBackoff: { baseDelayMs: 100, maxDelayMs: 200, maxAttempts: 3 } }, { submit });
     await waitFor(queueIsEmpty(queues.queueUrl), { timeoutMs: 30_000, description: 'dead-lettered' });
+
     const dead = await drainMessages(container.sqs, queues.dlqUrl);
     expect(dead.map((m) => m.MessageAttributes?.['failure-reason']?.StringValue)).toEqual(['RETRIES_EXHAUSTED']);
+    const { rows } = await pool.query(
+      'SELECT id, status, failure_code, balance_after::text AS balance FROM wager_transactions WHERE external_transaction_id = $1',
+      [data.externalTransactionId],
+    );
+    expect(rows).toEqual([{ id: expect.any(String), status: 'FAILED', failure_code: 'PERMANENT_INFRASTRUCTURE_FAILURE', balance: '100.00' }]);
+    const events = await pool.query('SELECT event_type FROM outbox_messages WHERE aggregate_id = $1', [rows[0].id]);
+    expect(events.rows).toEqual([{ event_type: 'WagerTransactionFailed' }]);
+    expect(await walletSnapshot(pool, walletId)).toMatchObject({ balance: '100.00', debits: '0' });
+  });
+
+  test('banco totalmente fora do ar: não dá para gravar FAILED, mas a mensagem ainda vai para a DLQ', async () => {
+    const { walletId, playerId } = await newWallet();
+    const data = betData(walletId, playerId);
+    const down: TransactionManager = {
+      run: () => Promise.reject(new TransientInfrastructureError('database unavailable')),
+    };
+    const submit = new SubmitWagerTransactionUseCase(down, container.settlement, container.events, container.ids, container.clock);
+    const failures = new RecordPermanentFailureUseCase(down, container.events, container.ids, container.clock);
+    await sendMessage(container.sqs, queues.queueUrl, wagerMessage(data), { groupId: walletId });
+
+    startConsumer({ maxReceiveCount: 2, retryBackoff: { baseDelayMs: 100, maxDelayMs: 200, maxAttempts: 2 } }, { submit, failures });
+    await waitFor(queueIsEmpty(queues.queueUrl), { timeoutMs: 30_000, description: 'dead-lettered' });
+
+    expect((await drainMessages(container.sqs, queues.dlqUrl)).map((m) => m.MessageAttributes?.['failure-reason']?.StringValue)).toEqual(['RETRIES_EXHAUSTED']);
+    expect(await countTransactions(data.externalTransactionId)).toBe(0);
   });
 
   test('processo morre DEPOIS do commit e ANTES do ack → redelivery não duplica', async () => {

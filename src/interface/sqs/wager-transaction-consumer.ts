@@ -7,6 +7,7 @@ import {
   type SQSClient,
 } from '@aws-sdk/client-sqs';
 import type { Logger, WageringMetrics } from '../../application/ports/observability';
+import type { RecordPermanentFailureUseCase } from '../../application/wagering/record-permanent-failure.use-case';
 import type { SubmitWagerTransactionUseCase } from '../../application/wagering/submit-wager-transaction.use-case';
 import { ExponentialBackoff, type ExponentialBackoffProps } from '../../domain/shared/exponential-backoff';
 import { classifyFailure } from './failure-classification';
@@ -37,7 +38,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * - ack (DeleteMessage) só DEPOIS do commit; se morrer entre o commit e o ack,
  *   a mensagem volta e o inbox impede o efeito duplicado;
  * - negócio → ack; transitório → sem ack, volta com backoff; permanente → DLQ;
- * - limite de entregas antes da DLQ;
+ * - limite de entregas antes da DLQ; esgotado por erro de infraestrutura, a
+ *   transação é gravada como FAILED (auditável) antes de ir para a DLQ;
  * - SIGTERM: para de buscar, termina o que está em andamento e devolve (visibilidade 0)
  *   o que foi recebido mas não começou.
  *
@@ -57,6 +59,8 @@ export class WagerTransactionConsumer {
     private readonly logger: Logger,
     private readonly metrics: WageringMetrics,
     private readonly options: ConsumerOptions,
+    /** Grava FAILED quando as tentativas se esgotam (opcional: sem ele, só DLQ). */
+    private readonly failures?: RecordPermanentFailureUseCase,
   ) {
     this.backoff = ExponentialBackoff.of(options.retryBackoff);
   }
@@ -158,7 +162,7 @@ export class WagerTransactionConsumer {
         idempotentReplay: result.idempotentReplay,
       });
     } catch (error) {
-      await this.handleFailure(message, error, receiveCount, log);
+      await this.handleFailure(message, error, receiveCount, log, parsed);
       return;
     }
 
@@ -166,7 +170,13 @@ export class WagerTransactionConsumer {
     await this.ack(message, log);
   }
 
-  private async handleFailure(message: Message, error: unknown, receiveCount: number, log: Logger): Promise<void> {
+  private async handleFailure(
+    message: Message,
+    error: unknown,
+    receiveCount: number,
+    log: Logger,
+    parsed: ParsedWagerMessage,
+  ): Promise<void> {
     const failure = classifyFailure(error);
 
     if (failure.kind === 'permanent') {
@@ -174,6 +184,7 @@ export class WagerTransactionConsumer {
       return;
     }
     if (receiveCount >= this.options.maxReceiveCount) {
+      await this.recordPermanentFailure(parsed, log);
       await this.deadLetter(message, 'RETRIES_EXHAUSTED', log, error);
       return;
     }
@@ -183,6 +194,24 @@ export class WagerTransactionConsumer {
     this.metrics.recordRetry('sqs_message', failure.reason);
     log.warn('message processing failed, will retry', { reason: failure.reason, receiveCount, delaySeconds, err: String(error) });
     await this.changeVisibility(message, delaySeconds, log);
+  }
+
+  /**
+   * Melhor esforço: grava a transação como FAILED (auditável e definitiva para
+   * a idempotency key). Se não der (ex.: banco fora do ar), a DLQ segue sendo
+   * o registro — o erro só é logado.
+   */
+  private async recordPermanentFailure(parsed: ParsedWagerMessage, log: Logger): Promise<void> {
+    if (!this.failures) return;
+    try {
+      const result = await this.failures.execute(parsed.command, {
+        correlationId: parsed.messageId,
+        causationId: parsed.messageId,
+      });
+      if (result) log.warn('transaction recorded as FAILED', { transactionId: result.transactionId, status: result.status });
+    } catch (error) {
+      log.error('could not record FAILED transaction; DLQ is the record', { err: String(error) });
+    }
   }
 
   private async ack(message: Message, log: Logger): Promise<void> {

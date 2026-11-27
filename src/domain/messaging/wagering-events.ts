@@ -171,3 +171,36 @@ function requireDefined<T>(value: T | undefined, field: string): T {
   }
   return value;
 }
+
+// ---- WagerTransactionFailed: erro permanente de infraestrutura (auditável) ----
+
+export interface WagerTransactionFailedData {
+  transactionId: string;
+  providerId: string;
+  externalTransactionId: string;
+  walletId: string;
+  kind: WagerTransactionKind;
+  money: MoneyProps;
+  failureCode: FailureCode;
+}
+
+export class WagerTransactionFailed extends IntegrationEvent<WagerTransactionFailedData> {
+  readonly eventType = 'WagerTransactionFailed';
+  readonly version = 1;
+
+  private constructor(ctx: EventContext, transaction: WagerTransaction, data: WagerTransactionFailedData) {
+    super({ ...ctx, aggregateId: transaction.id, data });
+  }
+
+  static from(transaction: WagerTransaction, ctx: EventContext): WagerTransactionFailed {
+    return new WagerTransactionFailed(ctx, transaction, {
+      transactionId: transaction.id,
+      providerId: transaction.providerId,
+      externalTransactionId: transaction.externalTransactionId,
+      walletId: transaction.walletId,
+      kind: transaction.kind,
+      money: transaction.money.toJSON(),
+      failureCode: requireDefined(transaction.failureCode, 'failureCode'),
+    });
+  }
+}

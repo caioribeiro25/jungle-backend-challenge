@@ -30,7 +30,9 @@ import type { HttpRequest, HttpResponse } from './http-types';
  * Status HTTP de um RESULTADO de transação (não de erro):
  * - PROCESSED          → 200
  * - PENDING_REFERENCE  → 202 Accepted (aceita, processamento pendente)
- * - REJECTED / FAILED  → 422 (rejeitada por regra de negócio; ver failureCode)
+ * - REJECTED           → 422 (rejeitada por regra de negócio; ver failureCode)
+ * - FAILED             → 422 (erro permanente de infraestrutura, definitivo para esta key;
+ *                         failureCode PERMANENT_INFRASTRUCTURE_FAILURE — reenviar não adianta)
  * O replay devolve o mesmo status da resposta original.
  */
 export function statusForResult(result: WagerTransactionResult): number {

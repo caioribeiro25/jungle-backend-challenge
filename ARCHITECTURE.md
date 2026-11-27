@@ -90,6 +90,8 @@ PENDING_REFERENCE ────┘
 ```
 Transicionar um estado terminal lança `InvalidTransactionStateError` (erro de programação). O banco reforça com trigger.
 
+**Quando cada terminal acontece:** `PROCESSED` — regra aplicada. `REJECTED` — regra de negócio violada. `FAILED` — operação **válida** que esgotou as tentativas por erro de infraestrutura (ex.: lock timeout persistente); gravada pelo `RecordPermanentFailureUseCase` antes de a mensagem ir para a DLQ (§10).
+
 - **`WagerSettlement`** (serviço de domínio): aplica as regras da seção 7 juntando transação + wallet + referência. Puro — a mesma lógica para HTTP, SQS e worker; cada regra testada sem banco. Rejeição de negócio é **valor de retorno**, não exceção.
 - **Eventos**: `IntegrationEvent<T>` abstrata; `eventType` e `version` fixos em cada subclasse; `data` só com JSON estável (`MoneyProps`, datas ISO), congelado.
 
@@ -146,7 +148,7 @@ Transicionar um estado terminal lança `InvalidTransactionStateError` (erro de p
 | `REVERSAL_AMOUNT_MISMATCH` | sim | 422 | corrigir payload (reversão parcial fora de escopo) |
 | `WALLET_NOT_FOUND` | não | 404 | corrigir payload |
 | `WALLET_PLAYER_MISMATCH`, `CURRENCY_MISMATCH` | não | 422 | corrigir payload |
-| `PERMANENT_INFRASTRUCTURE_FAILURE` | sim (`FAILED`) | 422 | contatar operador |
+| `PERMANENT_INFRASTRUCTURE_FAILURE` | sim (`FAILED`) | 422 | não reenviar a mesma key (definitivo); contatar operador ou enviar **nova** transação |
 
 Erros de requisição (não persistidos): `INVALID_REQUEST`, `INVALID_MONEY`, `INVALID_WAGER_TRANSACTION` (400), `IDEMPOTENCY_CONFLICT`, `WALLET_ALREADY_EXISTS` (409), `TRANSIENT_INFRASTRUCTURE_ERROR` (503 — **reenviar com a mesma key**).
 
@@ -189,6 +191,7 @@ Constraints adiadas (`DEFERRABLE INITIALLY DEFERRED`) validam o **estado final**
 - **Mesmo caso de uso** e **mesmo parser** da API; inbox opcional.
 - **Ack (`DeleteMessage`) só depois do COMMIT.** Morreu entre commit e ack → a mensagem volta → o inbox reconhece → ack. Testado derrubando o ack e com `SIGKILL` em processo real.
 - **Classificação:** negócio → `REJECTED` gravado + ack; transitório → sem ack, `ChangeMessageVisibility` com backoff exponencial por `ApproximateReceiveCount`; permanente → **DLQ** com atributo `failure-reason`; desconhecido → transitório **com limite** → DLQ `RETRIES_EXHAUSTED`. Limite de entregas configurável; redrive nativo do SQS mantido como última rede.
+- **`FAILED` antes da DLQ:** esgotadas as tentativas, o consumidor grava a transação como `FAILED` (`PERMANENT_INFRASTRUCTURE_FAILURE`, com o saldo observado) e publica `WagerTransactionFailed`, na mesma transação SQL. Fica auditável e **definitiva para a idempotency key** — um reenvio devolve o mesmo `FAILED` (replay), em vez de circular para sempre; para tentar de novo, o provedor manda uma nova transação. É **melhor esforço**: se o próprio banco estiver fora do ar, não há como gravar e a DLQ é o registro. Não grava se a wallet não existir ou não for do player/moeda (isso já é erro permanente de payload).
 - **DLQ:** envia antes de apagar da fila principal (pior caso: duplicata na DLQ, nunca perda).
 - **Ordem:** paralelo entre `MessageGroupId`s (wallets), sequencial dentro do grupo. O FIFO é **otimização**; a correção é do banco. Não confiamos na deduplicação do FIFO (5 min, por dedup id) — os testes mandam a mesma mensagem com dedup ids diferentes.
 - **SIGTERM:** aborta o long poll, termina o que está em andamento, devolve (visibilidade 0) o que foi recebido e não começou, e só então fecha o banco; timeout de segurança.
@@ -196,7 +199,7 @@ Constraints adiadas (`DEFERRABLE INITIALLY DEFERRED`) validam o **estado final**
 ## 11. Transactional Outbox
 
 - Eventos gravados em `outbox_messages` **na mesma transação** da mudança financeira (e do inbox). Nunca publicados antes do commit.
-- **Eventos:** `WagerTransactionProcessed` (qualquer aplicada, inclusive LOSS e OPENING), `WagerTransactionRejected`, `WalletBalanceChanged` (somente quando o saldo muda), `WagerTransactionPendingReference` (só na primeira vez). Replay e nova tentativa ainda pendente não geram evento.
+- **Eventos:** `WagerTransactionProcessed` (qualquer aplicada, inclusive LOSS e OPENING), `WagerTransactionRejected`, `WalletBalanceChanged` (somente quando o saldo muda), `WagerTransactionPendingReference` (só na primeira vez) e, além do mínimo, `WagerTransactionFailed` (erro permanente de infraestrutura). Replay e nova tentativa ainda pendente não geram evento.
 - **Publicador (`OutboxRelay`)**, vários em paralelo:
   - reserva por **agregado** com `pg_try_advisory_xact_lock` (no espírito do `SKIP LOCKED`: quem não pega o lock pula o agregado) → nenhum evento publicado por dois publicadores ao mesmo tempo, nem fora da ordem do agregado;
   - agregados diferentes em paralelo; dentro do agregado, em sequência; falhou → os seguintes do agregado esperam; evento em backoff segura os mais novos;
@@ -243,7 +246,7 @@ Para ligar: implementar `ProviderIdentityPort` com a validação do JWT e trocar
 
 ## 16. Estratégia de testes
 
-**292 testes.** Nenhum substitui PostgreSQL ou SQS por mock.
+**298 testes.** Nenhum substitui PostgreSQL ou SQS por mock.
 
 | Camada | O que prova |
 |---|---|
@@ -267,6 +270,7 @@ Invariante `wallet.balance == saldo reconstruído pelo ledger` conferida por SQL
 - **Crescimento de `inbox_messages` e `outbox_messages`**: falta job de retenção (apagar inbox antigo e outbox publicada há mais de N dias).
 - **Reconciliação** soma o ledger inteiro (O(n)). Para wallets enormes: checkpoints de saldo.
 - **Consumidores de eventos** precisam deduplicar por `eventId` (at-least-once).
+- **`FAILED` só pela fila**: na API HTTP, falha transitória responde 503 e o cliente reenvia com a mesma key; não gravamos `FAILED` por HTTP para não transformar uma indisponibilidade momentânea em resultado definitivo. Um item do worker de pendências que falhe sempre (bug) fica pendente e é logado como erro a cada rodada; não vira `FAILED` automaticamente.
 - **Windows**: SIGTERM não é entregue como sinal POSIX; o shutdown gracioso é testado via `stop()` e o teste multiprocesso usa SIGKILL (pior caso). Em Linux/containers o `SIGTERM` aciona o shutdown normalmente.
 - **LocalStack fixado em 4.4** (versões novas exigem token de conta).
 - **Autenticação** não implementada (§14). Sem rate limiting.
