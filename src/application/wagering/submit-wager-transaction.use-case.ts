@@ -5,6 +5,7 @@ import { WagerTransactionStatus } from '../../domain/wagering/wager-transaction-
 import type { Wallet } from '../../domain/wallet/wallet';
 import type { RequestContext, WageringEventRecorder } from '../events/wagering-event-recorder';
 import { IdempotencyConflictError, WalletMismatchError, WalletNotFoundError } from '../errors';
+import { noopMetrics, type WageringMetrics } from '../ports/observability';
 import type { Clock, IdGenerator } from '../ports/system';
 import type { TransactionManager, UnitOfWork } from '../ports/unit-of-work';
 import { assertUuid } from '../shared/input-guards';
@@ -36,6 +37,7 @@ export class SubmitWagerTransactionUseCase {
     private readonly events: WageringEventRecorder,
     private readonly ids: IdGenerator,
     private readonly clock: Clock,
+    private readonly metrics: WageringMetrics = noopMetrics,
   ) {}
 
   async execute(
@@ -48,8 +50,9 @@ export class SubmitWagerTransactionUseCase {
     const money = Money.from(command.money);
     const payloadHash = wagerPayloadHash(command);
 
-    return retryOnConcurrencyConflict(() =>
-      this.transactions.run((uow) => this.process(uow, command, money, payloadHash, request)),
+    return retryOnConcurrencyConflict(
+      () => this.transactions.run((uow) => this.process(uow, command, money, payloadHash, request)),
+      { onRetry: () => this.metrics.recordRetry('submit_transaction', 'concurrency_conflict') },
     );
   }
 

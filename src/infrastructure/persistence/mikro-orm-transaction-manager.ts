@@ -1,6 +1,7 @@
 import { ConnectionException, DriverException, UniqueConstraintViolationException } from '@mikro-orm/core';
 import type { MikroORM } from '@mikro-orm/postgresql';
 import { ConcurrencyConflictError, TransientInfrastructureError } from '../../application/errors';
+import { noopMetrics, type WageringMetrics } from '../../application/ports/observability';
 import type { TransactionManager, UnitOfWork } from '../../application/ports/unit-of-work';
 import { MikroOrmUnitOfWork } from './mikro-orm-repositories';
 
@@ -11,6 +12,7 @@ export interface TransactionManagerOptions {
    * poderia acumular requisições esperando indefinidamente.
    */
   lockTimeoutMs: number;
+  metrics?: WageringMetrics;
 }
 
 /**
@@ -41,13 +43,14 @@ export class MikroOrmTransactionManager implements TransactionManager {
         return work(new MikroOrmUnitOfWork(em));
       });
     } catch (error) {
-      throw translate(error);
+      throw translate(error, this.options.metrics ?? noopMetrics);
     }
   }
 }
 
-function translate(error: unknown): unknown {
+function translate(error: unknown, metrics: WageringMetrics): unknown {
   if (error instanceof UniqueConstraintViolationException) {
+    metrics.recordLockConflict('write_conflict');
     return new ConcurrencyConflictError((error as { constraint?: string }).constraint);
   }
   if (error instanceof ConnectionException) {
@@ -55,6 +58,8 @@ function translate(error: unknown): unknown {
   }
   if (error instanceof DriverException) {
     const sqlState = error.code ?? error.sqlState;
+    if (sqlState === '55P03') metrics.recordLockConflict('lock_timeout');
+    if (sqlState === '40P01') metrics.recordLockConflict('deadlock');
     if (sqlState && (TRANSIENT_SQLSTATES.has(sqlState) || sqlState.startsWith('08'))) {
       return new TransientInfrastructureError(`database error ${sqlState}`, { cause: error });
     }

@@ -10,13 +10,15 @@ import { ConcurrencyConflictError } from '../errors';
  */
 export async function retryOnConcurrencyConflict<T>(
   operation: () => Promise<T>,
-  maxAttempts = 3,
+  options: { maxAttempts?: number; onRetry?: (error: ConcurrencyConflictError) => void } = {},
 ): Promise<T> {
+  const maxAttempts = options.maxAttempts ?? 3;
   for (let attempt = 1; ; attempt++) {
     try {
       return await operation();
     } catch (error) {
       if (!(error instanceof ConcurrencyConflictError) || attempt >= maxAttempts) throw error;
+      options.onRetry?.(error);
     }
   }
 }

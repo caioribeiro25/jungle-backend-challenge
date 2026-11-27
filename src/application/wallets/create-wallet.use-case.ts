@@ -4,6 +4,7 @@ import { Wallet } from '../../domain/wallet/wallet';
 import { WalletAlreadyExistsError } from '../errors';
 import type { RequestContext, WageringEventRecorder } from '../events/wagering-event-recorder';
 import { canonicalHash } from '../idempotency/canonical-hash';
+import { noopMetrics, type WageringMetrics } from '../ports/observability';
 import type { Clock, IdGenerator } from '../ports/system';
 import type { TransactionManager } from '../ports/unit-of-work';
 import { assertUuid } from '../shared/input-guards';
@@ -25,6 +26,7 @@ export class CreateWalletUseCase {
     private readonly events: WageringEventRecorder,
     private readonly ids: IdGenerator,
     private readonly clock: Clock,
+    private readonly metrics: WageringMetrics = noopMetrics,
   ) {}
 
   async execute(
@@ -36,8 +38,8 @@ export class CreateWalletUseCase {
 
     // Duas criações simultâneas para o mesmo player: a segunda esbarra no
     // UNIQUE (player_id, currency), é repetida e então responde "já existe".
-    return retryOnConcurrencyConflict(() =>
-      this.transactions.run(async (uow) => {
+    return retryOnConcurrencyConflict(
+      () => this.transactions.run(async (uow) => {
         const existing = await uow.wallets.findByPlayerAndCurrency(command.playerId, initialBalance.currency);
         if (existing) throw new WalletAlreadyExistsError();
 
@@ -70,6 +72,7 @@ export class CreateWalletUseCase {
 
         return toWalletView(wallet);
       }),
+      { onRetry: () => this.metrics.recordRetry('create_wallet', 'concurrency_conflict') },
     );
   }
 }
