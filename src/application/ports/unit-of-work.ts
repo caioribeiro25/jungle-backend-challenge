@@ -1,4 +1,9 @@
-import type { LedgerRepository, WagerTransactionRepository, WalletRepository } from './repositories';
+import type {
+  LedgerRepository,
+  OutboxRepository,
+  WagerTransactionRepository,
+  WalletRepository,
+} from './repositories';
 
 /**
  * Unit of Work: um conjunto de repositórios que compartilham UMA transação SQL.
@@ -8,6 +13,7 @@ export interface UnitOfWork {
   readonly wallets: WalletRepository;
   readonly transactions: WagerTransactionRepository;
   readonly ledger: LedgerRepository;
+  readonly outbox: OutboxRepository;
 }
 
 /**

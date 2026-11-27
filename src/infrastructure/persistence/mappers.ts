@@ -1,3 +1,5 @@
+import type { IntegrationEventEnvelope } from '../../domain/messaging/integration-event';
+import { OutboxMessage } from '../../domain/messaging/outbox-message';
 import { Money } from '../../domain/shared/money';
 import type { FailureCode } from '../../domain/wagering/failure-code';
 import { WagerTransaction } from '../../domain/wagering/wager-transaction';
@@ -6,7 +8,7 @@ import type { WagerTransactionStatus } from '../../domain/wagering/wager-transac
 import type { LedgerDirection } from '../../domain/wallet/ledger-direction';
 import { Wallet } from '../../domain/wallet/wallet';
 import { WalletLedgerEntry } from '../../domain/wallet/wallet-ledger-entry';
-import type { LedgerEntryRecord, WagerTransactionRecord, WalletRecord } from './records';
+import type { LedgerEntryRecord, OutboxRecord, WagerTransactionRecord, WalletRecord } from './records';
 
 /**
  * Conversões record ↔ domínio. Única parte do código que conhece as duas
@@ -136,6 +138,36 @@ export const LedgerEntryMapper = {
       balanceBefore: entry.balanceBefore.toJSON().amount,
       balanceAfter: entry.balanceAfter.toJSON().amount,
       createdAt: entry.createdAt,
+    };
+  },
+};
+
+export const OutboxMapper = {
+  toDomain(record: OutboxRecord): OutboxMessage {
+    return OutboxMessage.rehydrate({
+      id: record.id,
+      aggregateId: record.aggregateId,
+      eventType: record.eventType,
+      payload: record.payload as unknown as IntegrationEventEnvelope<unknown>,
+      occurredAt: record.occurredAt,
+      attempts: record.attempts,
+      nextAttemptAt: record.nextAttemptAt,
+      publishedAt: orUndefined(record.publishedAt),
+      lastError: orUndefined(record.lastError),
+    });
+  },
+
+  toRecord(message: OutboxMessage): OutboxRecord {
+    return {
+      id: message.id,
+      aggregateId: message.aggregateId,
+      eventType: message.eventType,
+      payload: message.payload as unknown as Record<string, unknown>,
+      occurredAt: message.occurredAt,
+      attempts: message.attempts,
+      nextAttemptAt: message.nextAttemptAt,
+      publishedAt: orNull(message.publishedAt),
+      lastError: orNull(message.lastError),
     };
   },
 };

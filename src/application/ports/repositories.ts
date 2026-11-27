@@ -1,3 +1,4 @@
+import type { OutboxMessage } from '../../domain/messaging/outbox-message';
 import type { WagerTransaction } from '../../domain/wagering/wager-transaction';
 import type { Wallet } from '../../domain/wallet/wallet';
 import type { WalletLedgerEntry } from '../../domain/wallet/wallet-ledger-entry';
@@ -33,4 +34,9 @@ export interface WagerTransactionRepository {
 
 export interface LedgerRepository {
   add(entry: WalletLedgerEntry): void;
+}
+
+export interface OutboxRepository {
+  /** Registra o evento na MESMA transação da mudança que o originou. */
+  add(message: OutboxMessage): void;
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MikroORM } from '@mikro-orm/postgresql';
+import { WageringEventRecorder } from '../../../src/application/events/wagering-event-recorder';
 import { SubmitWagerTransactionUseCase } from '../../../src/application/wagering/submit-wager-transaction.use-case';
 import type { SubmitWagerTransactionCommand } from '../../../src/application/wagering/wager-transaction-command';
 import { CreateWalletUseCase } from '../../../src/application/wallets/create-wallet.use-case';
@@ -23,10 +24,17 @@ export async function createTestApplication(options: { poolSize?: number } = {})
     ExponentialBackoff.of({ baseDelayMs: 1_000, maxDelayMs: 300_000, maxAttempts: 10 }),
   );
 
+  const events = new WageringEventRecorder(ids, clock);
+
   return {
     orm,
-    createWallet: new CreateWalletUseCase(transactions, ids, clock),
-    submitTransaction: new SubmitWagerTransactionUseCase(transactions, settlement, ids, clock),
+    transactions,
+    settlement,
+    events,
+    ids,
+    clock,
+    createWallet: new CreateWalletUseCase(transactions, events, ids, clock),
+    submitTransaction: new SubmitWagerTransactionUseCase(transactions, settlement, events, ids, clock),
     close: () => orm.close(true),
   };
 }

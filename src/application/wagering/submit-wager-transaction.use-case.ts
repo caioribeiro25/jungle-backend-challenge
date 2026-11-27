@@ -3,6 +3,7 @@ import { WagerSettlement } from '../../domain/wagering/wager-settlement';
 import { WagerTransaction } from '../../domain/wagering/wager-transaction';
 import { WagerTransactionStatus } from '../../domain/wagering/wager-transaction-status';
 import type { Wallet } from '../../domain/wallet/wallet';
+import type { RequestContext, WageringEventRecorder } from '../events/wagering-event-recorder';
 import { IdempotencyConflictError, WalletMismatchError, WalletNotFoundError } from '../errors';
 import type { Clock, IdGenerator } from '../ports/system';
 import type { TransactionManager, UnitOfWork } from '../ports/unit-of-work';
@@ -23,17 +24,24 @@ import {
  *   2. idempotência: já existe? replay idêntico ou conflito
  *   3. cria a transação e busca a referência
  *   4. aplica as regras (WagerSettlement, puro)
- *   5. registra transação + lançamento + wallet → COMMIT
+ *   5. registra transação + lançamento + wallet + EVENTOS (outbox) → COMMIT
+ *
+ * Os eventos entram na mesma transação: se o COMMIT falhar, nem a mudança
+ * nem o evento existem; se confirmar, os dois existem. Nunca um sem o outro.
  */
 export class SubmitWagerTransactionUseCase {
   constructor(
     private readonly transactions: TransactionManager,
     private readonly settlement: WagerSettlement,
+    private readonly events: WageringEventRecorder,
     private readonly ids: IdGenerator,
     private readonly clock: Clock,
   ) {}
 
-  async execute(command: SubmitWagerTransactionCommand): Promise<WagerTransactionResult> {
+  async execute(
+    command: SubmitWagerTransactionCommand,
+    request: RequestContext = { correlationId: this.ids.next() },
+  ): Promise<WagerTransactionResult> {
     // Validação barata ANTES de abrir transação e travar a wallet.
     assertUuid(command.walletId, 'walletId');
     assertUuid(command.playerId, 'playerId');
@@ -41,7 +49,7 @@ export class SubmitWagerTransactionUseCase {
     const payloadHash = wagerPayloadHash(command);
 
     return retryOnConcurrencyConflict(() =>
-      this.transactions.run((uow) => this.process(uow, command, money, payloadHash)),
+      this.transactions.run((uow) => this.process(uow, command, money, payloadHash, request)),
     );
   }
 
@@ -50,6 +58,7 @@ export class SubmitWagerTransactionUseCase {
     command: SubmitWagerTransactionCommand,
     money: Money,
     payloadHash: string,
+    request: RequestContext,
   ): Promise<WagerTransactionResult> {
     // 1. Lock primeiro. Duas entregas da mesma operação ficam em fila aqui;
     //    a segunda só segue depois do COMMIT da primeira — e então a encontra.
@@ -104,6 +113,7 @@ export class SubmitWagerTransactionUseCase {
       uow.ledger.add(outcome.ledgerEntry);
       await uow.wallets.save(wallet);
     }
+    this.events.recordSettlement(uow.outbox, outcome, transaction, wallet, request);
 
     return toResult(transaction, wallet, false);
   }

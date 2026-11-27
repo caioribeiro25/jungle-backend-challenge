@@ -2,6 +2,7 @@ import { Money, type MoneyProps } from '../../domain/shared/money';
 import { WagerTransaction } from '../../domain/wagering/wager-transaction';
 import { Wallet } from '../../domain/wallet/wallet';
 import { WalletAlreadyExistsError } from '../errors';
+import type { RequestContext, WageringEventRecorder } from '../events/wagering-event-recorder';
 import { canonicalHash } from '../idempotency/canonical-hash';
 import type { Clock, IdGenerator } from '../ports/system';
 import type { TransactionManager } from '../ports/unit-of-work';
@@ -21,11 +22,15 @@ export interface CreateWalletCommand {
 export class CreateWalletUseCase {
   constructor(
     private readonly transactions: TransactionManager,
+    private readonly events: WageringEventRecorder,
     private readonly ids: IdGenerator,
     private readonly clock: Clock,
   ) {}
 
-  async execute(command: CreateWalletCommand): Promise<WalletView> {
+  async execute(
+    command: CreateWalletCommand,
+    request: RequestContext = { correlationId: this.ids.next() },
+  ): Promise<WalletView> {
     assertUuid(command.playerId, 'playerId');
     const initialBalance = Money.from(command.initialBalance);
 
@@ -50,17 +55,17 @@ export class CreateWalletUseCase {
 
         uow.wallets.add(wallet);
         if (openingEntry) {
-          uow.transactions.add(
-            WagerTransaction.opening({
-              id: openingTransactionId,
-              walletId,
-              playerId: command.playerId,
-              money: initialBalance,
-              payloadHash: canonicalHash({ playerId: command.playerId, initialBalance: initialBalance.toJSON() }),
-              at,
-            }),
-          );
+          const opening = WagerTransaction.opening({
+            id: openingTransactionId,
+            walletId,
+            playerId: command.playerId,
+            money: initialBalance,
+            payloadHash: canonicalHash({ playerId: command.playerId, initialBalance: initialBalance.toJSON() }),
+            at,
+          });
+          uow.transactions.add(opening);
           uow.ledger.add(openingEntry);
+          this.events.recordProcessed(uow.outbox, opening, wallet, openingEntry, request);
         }
 
         return toWalletView(wallet);
