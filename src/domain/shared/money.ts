@@ -18,6 +18,7 @@ export interface MoneyProps {
 const Dec = Decimal.clone({ precision: 40, toExpNeg: -40, toExpPos: 40 });
 
 const SCALE = 2;
+const ZERO = new Dec('0');
 
 /**
  * Formato aceito na entrada, propositalmente estrito:
@@ -65,7 +66,7 @@ export class Money {
 
   static zero(currency: string): Money {
     Money.assertValidCurrency(currency);
-    return new Money(new Dec(0), currency);
+    return new Money(ZERO, currency);
   }
 
   add(other: Money): Money {
@@ -87,11 +88,11 @@ export class Money {
   }
 
   isPositive(): boolean {
-    return this.value.greaterThan(0);
+    return this.value.greaterThan(ZERO);
   }
 
   isNegative(): boolean {
-    return this.value.lessThan(0);
+    return this.value.lessThan(ZERO);
   }
 
   isLessThan(other: Money): boolean {
@@ -115,8 +116,8 @@ export class Money {
   private formatAmount(): string {
     // Decimal preserva o "zero negativo" (-0), que viraria "-0.00".
     // Zero é zero: normalizamos.
-    if (this.value.isZero()) return (0).toFixed(SCALE);
-    return this.value.toFixed(SCALE);
+    const normalized = this.value.isZero() ? ZERO : this.value;
+    return normalized.toFixed(SCALE);
   }
 
   private assertSameCurrency(other: Money): void {
