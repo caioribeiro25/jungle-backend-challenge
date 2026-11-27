@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   CreateQueueCommand,
+  DeleteMessageBatchCommand,
   DeleteQueueCommand,
   GetQueueAttributesCommand,
   ReceiveMessageCommand,
@@ -71,6 +72,7 @@ export async function queueDepth(sqs: SQSClient, queueUrl: string): Promise<numb
   return Number(Attributes?.ApproximateNumberOfMessages ?? 0) + Number(Attributes?.ApproximateNumberOfMessagesNotVisible ?? 0);
 }
 
+/** Consome (recebe e apaga) tudo o que estiver na fila. */
 export async function drainMessages(sqs: SQSClient, queueUrl: string, waitSeconds = 1) {
   const all = [];
   for (;;) {
@@ -85,6 +87,14 @@ export async function drainMessages(sqs: SQSClient, queueUrl: string, waitSecond
     );
     if (!Messages?.length) return all;
     all.push(...Messages);
+    // Apaga o que recebeu: numa fila FIFO, a próxima mensagem de um grupo só
+    // é entregue depois que a anterior sai da fila.
+    await sqs.send(
+      new DeleteMessageBatchCommand({
+        QueueUrl: queueUrl,
+        Entries: Messages.map((m, i) => ({ Id: String(i), ReceiptHandle: m.ReceiptHandle })),
+      }),
+    );
   }
 }
 

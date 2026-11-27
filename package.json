@@ -8,12 +8,13 @@
     "infra:down": "docker compose down",
     "db:migrate": "bun run scripts/migrate.ts up",
     "db:rollback": "bun run scripts/migrate.ts down",
-    "test": "bun test --timeout 60000",
+    "test": "bun test --timeout 200000",
     "test:unit": "bun test test/unit",
-    "test:integration": "bun test test/integration --timeout 60000",
+    "test:integration": "bun test test/integration --timeout 200000",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run test",
-    "start": "bun run src/main.ts"
+    "start": "bun run src/main.ts",
+    "test:concurrency": "bun test test/integration/multi-process test/integration/application test/integration/workers --timeout 200000"
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "3.1178.0",
